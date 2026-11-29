@@ -67,6 +67,28 @@ This repository contains two npm projects. It requires Node.js 20.19 or later.
 
 The frontend uses Vite. Its public environment variables must begin with `VITE_`; the previous `REACT_APP_` variable names are no longer read.
 
+## Docker (local)
+
+Run the complete local stack with Docker Desktop / OrbStack running:
+
+```bash
+docker compose up --build
+```
+
+The web app is available at [http://localhost:3000](http://localhost:3000), the API at [http://localhost:3001](http://localhost:3001), and MySQL at `localhost:3306`. On the first start, MySQL creates an empty `rideshare` database and applies every SQL file in [`app/migrations`](app/migrations), in order. This includes the shared-account and ride-chat migrations, plus seed locations for Skopje, Tetovo, Bitola, and Ohrid.
+
+Register a passenger and driver through the app to create local test accounts. To discard the local database and initialize a brand-new one (including the seed locations), run:
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+The database credentials and JWT secret have local-only defaults in [`docker-compose.yml`](docker-compose.yml). Override them with a root `.env` file before exposing the stack outside your machine.
+
 ## Account migration
+
+Ride chat is available in the Messages tab. Apply the chat
+migration after the account migration; see [chat rollout and API notes](app/migrations/CHAT.md).
 
 The app now has one login identity with optional passenger and driver profiles. Before deploying this change, back up the database and run [`app/migrations/001-single-user-accounts.sql`](app/migrations/001-single-user-accounts.sql). Existing ride and reservation history is preserved. If a legacy user had different passwords for the same email, the passenger password becomes the shared password; they can reset it after migration.

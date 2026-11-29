@@ -103,8 +103,8 @@ async function postRide(req, res) {
     }
 
     // Your SQL query to insert into rides table
-    const sql = `INSERT INTO rides (driver_id, from_loc_id, to_loc_id, date_time,ride_duration, type,flexible_departure, flexible_arrival, total_seats, price, additional_info, car_model, car_color, cash_payment) 
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const sql = `INSERT INTO rides (driver_id, from_loc_id, to_loc_id, date_time,ride_duration, type,flexible_departure, flexible_arrival, total_seats, free_seats, price, additional_info, car_model, car_color, cash_payment)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     // Execute the SQL query
     await dbCon.query(sql, [
       driverId,
@@ -115,6 +115,7 @@ async function postRide(req, res) {
       type,
       flexibleDeparture,
       flexibleArrival,
+      req.body.total_seats,
       req.body.total_seats,
       req.body.price,
       req.body.additional_info,

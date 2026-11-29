@@ -15,28 +15,28 @@ CREATE TABLE IF NOT EXISTS user_accounts (
   PRIMARY KEY (id),
   UNIQUE KEY user_accounts_email_unique (email),
   KEY user_accounts_phone_index (phone_num)
-);
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- Passenger credentials are preferred when old role records have the same email.
 -- A user with distinct legacy driver and passenger passwords will use the passenger
 -- password after migration and can reset the single shared password if needed.
 INSERT INTO user_accounts (phone_num, email, name, surname, password)
 SELECT phone_num, email, name, surname, password FROM passenger_accounts
-ON DUPLICATE KEY UPDATE id = id;
+ON DUPLICATE KEY UPDATE id = user_accounts.id;
 
 INSERT INTO user_accounts (phone_num, email, name, surname, password)
 SELECT phone_num, email, name, surname, password FROM driver_accounts
-ON DUPLICATE KEY UPDATE id = id;
+ON DUPLICATE KEY UPDATE id = user_accounts.id;
 
 ALTER TABLE passenger_accounts ADD COLUMN user_id INT NULL;
 ALTER TABLE driver_accounts ADD COLUMN user_id INT NULL;
 
 UPDATE passenger_accounts p
-INNER JOIN user_accounts u ON u.email = p.email
+INNER JOIN user_accounts u ON CONVERT(u.email USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(p.email USING utf8mb4) COLLATE utf8mb4_unicode_ci
 SET p.user_id = u.id;
 
 UPDATE driver_accounts d
-INNER JOIN user_accounts u ON u.email = d.email
+INNER JOIN user_accounts u ON CONVERT(u.email USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(d.email USING utf8mb4) COLLATE utf8mb4_unicode_ci
 SET d.user_id = u.id;
 
 ALTER TABLE passenger_accounts MODIFY password VARCHAR(255) NULL;

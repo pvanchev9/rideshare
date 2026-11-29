@@ -17,6 +17,7 @@ import PasswordResetRequest from "./components/PasswordResetRequestForm";
 import Home from "./components/Home";
 import SearchResults from "./components/SearchResults";
 import MyRides from "./components/MyRides";
+import RideChat from "./components/RideChat";
 import RideInfo from "./components/RideInfo";
 import PostRide from "./components/PostRide";
 import Wallet from "./components/Wallet";
@@ -37,6 +38,7 @@ function App() {
     <Router>
       <AuthProvider>
         <Routes>
+          <Route path="/messages/:id?" element={<PrivateRoute element={<RideChat />} />} />
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Registration />} />

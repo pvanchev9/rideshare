@@ -1,9 +1,50 @@
 import React, { useEffect, useState } from "react";
 import { Container, Row, Col, Button } from "react-bootstrap";
-import { GoogleMap, MarkerF } from "@react-google-maps/api";
+import { GoogleMap, MarkerF, useJsApiLoader } from "@react-google-maps/api";
 import { toast } from "react-toastify";
 
 import BackButton from "./BackButton";
+
+const mapsApiKey = import.meta.env.VITE_MAPS_API_KEY;
+const hasMapsApiKey =
+  mapsApiKey && mapsApiKey !== "replace-with-your-google-maps-browser-key";
+
+const MapPicker = ({ markerPosition, latLngBounds, mapStyles, onMarkerChange }) => {
+  const { isLoaded, loadError } = useJsApiLoader({
+    id: "rideshare-google-maps",
+    googleMapsApiKey: mapsApiKey,
+  });
+
+  if (loadError) {
+    return (
+      <p className="text-center body-xs blue-text p-3">
+        The map could not be loaded. You can still use your current location.
+      </p>
+    );
+  }
+
+  if (!isLoaded) {
+    return <p className="text-center body-xs blue-text p-3">Loading map…</p>;
+  }
+
+  return (
+    <GoogleMap
+      options={{
+        streetViewControl: false,
+        minZoom: 1,
+        restriction: { latLngBounds },
+        mapTypeControl: false,
+      }}
+      mapContainerStyle={mapStyles}
+      zoom={15}
+      center={markerPosition}
+      onClick={onMarkerChange}
+      className="google-map"
+    >
+      <MarkerF draggable position={markerPosition} onDragEnd={onMarkerChange} />
+    </GoogleMap>
+  );
+};
 
 const LocationPickerModal = ({
   handleClose,
@@ -106,29 +147,29 @@ const LocationPickerModal = ({
   };
 
   const renderMap = () => {
+    if (!open) {
+      return null;
+    }
+
+    if (!hasMapsApiKey) {
+      return (
+        <div className="custom-map-wrapper d-flex align-items-center justify-content-center">
+          <p className="text-center body-xs blue-text px-3 mb-0">
+            Map selection is unavailable locally. Use your current location to
+            suggest a pickup or drop-off point.
+          </p>
+        </div>
+      );
+    }
+
     return (
       <div className="custom-map-wrapper">
-        <GoogleMap
-          options={{
-            streetViewControl: false,
-            minZoom: 1,
-            restriction: {
-              latLngBounds: latLngBounds,
-            },
-            mapTypeControl: false,
-          }}
-          mapContainerStyle={mapStyles}
-          zoom={15}
-          center={markerPosition}
-          onClick={(e) => handleMarkerChange(e)}
-          className="google-map"
-        >
-          <MarkerF
-            draggable={true}
-            position={markerPosition}
-            onDragEnd={handleMarkerChange}
-          />
-        </GoogleMap>
+        <MapPicker
+          markerPosition={markerPosition}
+          latLngBounds={latLngBounds}
+          mapStyles={mapStyles}
+          onMarkerChange={handleMarkerChange}
+        />
       </div>
     );
   };

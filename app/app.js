@@ -29,13 +29,21 @@ app.use(
 );
 const port = process.env.PORT || 3000;
 
-// Test if db connected
-dbCon.getConnection((err) => {
-  if (err) {
-    console.log("inside");
-    console.error("Error connecting to database:", err);
-  } else {
+// Test the pool without holding a connection for the lifetime of the process.
+dbCon
+  .getConnection()
+  .then((connection) => {
+    connection.release();
     console.log("Database connected successfully");
+  })
+  .catch((error) => console.error("Error connecting to database:", error.message));
+
+app.get("/health", async (_req, res) => {
+  try {
+    await dbCon.query("SELECT 1");
+    res.status(200).json({ status: "ok" });
+  } catch (error) {
+    res.status(503).json({ status: "unavailable" });
   }
 });
 
@@ -48,6 +56,7 @@ app.use("/reviews", reviewsRoutes);
 app.use("/reservations", reservationRoutes);
 app.use("/complaints", complaintRoutes);
 app.use("/support", supportRoutes);
+app.use("/chat", require("./routes/chatRoutes").createChatRouter(dbCon));
 
 app.listen(port, () => {
   console.log(`[server]: Server is running at http://localhost:${port}`);

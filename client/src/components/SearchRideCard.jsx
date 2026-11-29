@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Card, Form, Button } from "react-bootstrap";
 import LocationAutocomplete from "./LocationAutocomplete";
-import { Select } from "primereact/select";
+import { Dropdown } from "primereact/dropdown";
 import { useNavigate } from "react-router-dom";
 
 const SearchRideCard = ({ initials }) => {
@@ -100,7 +100,7 @@ const SearchRideCard = ({ initials }) => {
                   fill="#022C66"
                 />
               </svg>
-              <Select
+              <Dropdown
                 className="spaces-dropdown"
                 value={seatsNumber}
                 onChange={(e) => setSeatsNumber(e.value)}
