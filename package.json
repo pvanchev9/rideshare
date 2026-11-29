@@ -1,0 +1,39 @@
+{
+  "name": "ridesharebackend-node",
+  "version": "1.0.0",
+  "description": "Rideshare API",
+  "main": "app/app.js",
+  "scripts": {
+    "start": "node app/app.js",
+    "dev": "nodemon --watch app app/app.js",
+    "test": "node --test"
+  },
+  "directories": {
+    "lib": "app"
+  },
+  "author": "Petar Vanchev",
+  "license": "ISC",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "axios": "^1.20.0",
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.1",
+    "express": "^5.2.1",
+    "form-data": "^4.0.6",
+    "jsonwebtoken": "^9.0.3",
+    "multer": "^2.4.0",
+    "mysql2": "^3.24.4",
+    "node-schedule": "^2.1.1",
+    "nodemailer": "^10.0.10"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  },
+  "overrides": {
+    "braces": "^3.0.3",
+    "picomatch": "^2.3.2"
+  }
+}
