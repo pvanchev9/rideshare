@@ -132,8 +132,8 @@ const BottomBar = () => {
           </svg>
           <span>Допаднати</span>
         </div> */}
-      {/* <div
-        className={`icon ${location.pathname === "/wallet" ? "selected" : ""}`}
+      <div
+        className={`icon ${location.pathname.startsWith("/wallet") ? "selected" : ""}`}
         onClick={() => navigateTo("/wallet")}
       >
         <svg
@@ -149,8 +149,8 @@ const BottomBar = () => {
             d="M0 6C0 4.34315 1.34315 3 3 3H21C22.6569 3 24 4.34315 24 6V18C24 19.6569 22.6569 21 21 21H3C1.34315 21 0 19.6569 0 18V6ZM2 6C2 5.44772 2.44772 5 3 5H21C21.5523 5 22 5.44772 22 6V9H2V6ZM22 11V18C22 18.5523 21.5523 19 21 19H3C2.44772 19 2 18.5523 2 18V11H22Z"
           />
         </svg>
-        <span>Паричник</span>
-      </div> */}
+        <span>Wallet</span>
+      </div>
       <div
         className={`icon ${
           location.pathname === "/my-profile" ||

@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 const dbCon = require("../db");
+const wallet = require("../wallet");
 
 async function confirmWithdrawal(withdrawalId) {
   try {
@@ -28,7 +29,7 @@ async function requestWithdraw(req, res) {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const amount = req.body.amount;
+    const amountCents = wallet.toCents(req.body.amount);
 
     const userType = decoded.userType;
     const driverId = decoded.userId;
@@ -36,6 +37,11 @@ async function requestWithdraw(req, res) {
     if (userType != "driver") {
       return res.status(403).json({ error: "Only drivers can withdraw" });
     }
+
+    if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+      return res.status(400).json({ error: "Enter a valid amount" });
+    }
+    const amount = wallet.fromCents(amountCents);
 
     // Acquire a connection from the pool
     connection = await dbCon.getConnection();
@@ -67,14 +73,14 @@ async function requestWithdraw(req, res) {
       return res.status(404).json({ error: "User not found" });
     }
 
-    const currentBalance = balanceRows[0].balance;
+    const balanceCents = wallet.toCents(balanceRows[0].balance);
 
-    if (currentBalance < amount) {
+    if (balanceCents < amountCents) {
       await connection.rollback();
-      return res.status(402).json({ message: "Немате доволно средства" });
+      return res.status(402).json({ error: "Немате доволно средства" });
     }
 
-    const newBalance = currentBalance - amount;
+    const newBalance = wallet.fromCents(balanceCents - amountCents);
 
     const updateBalanceQuery =
       "UPDATE driver_accounts SET balance = ? WHERE id = ?";

@@ -1,20 +1,5 @@
 const jwt = require("jsonwebtoken");
 const dbCon = require("../db");
-const ridesController = require("./ridesController");
-
-async function getReservationStatus(passengerId, reservationId) {
-  const checkReservationQuery =
-    "SELECT status FROM reservations WHERE id = ? AND passenger_id = ?";
-  return await dbCon.query(checkReservationQuery, [reservationId, passengerId]);
-}
-
-async function getRideIdFromReservation(reservationId) {
-  const getRideIdQuery = "SELECT ride_id FROM reservations WHERE id = ?";
-  const [result] = await dbCon.query(getRideIdQuery, [reservationId]);
-  const rideId = result[0].ride_id;
-
-  return rideId;
-}
 
 async function insertComplaint(connection, passengerId, rideId, text) {
   const insertComplaintQuery =
@@ -48,9 +33,9 @@ async function sendComplaint(req, res) {
       .json({ error: "Неавторизирано: Недостига токен за најава" });
   }
 
-  try {
-    connection = await dbCon.getConnection();
+  let connection;
 
+  try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
     const userType = decoded.userType;
@@ -65,27 +50,31 @@ async function sendComplaint(req, res) {
         .json({ error: "Само патниците можат да пишуваат жалби" });
     }
 
-    const reservationStatusResults = await getReservationStatus(
-      passengerId,
-      reservationId
+    connection = await dbCon.getConnection();
+    await connection.beginTransaction();
+
+    // Locked, so the payment cannot be released while the complaint is saved.
+    const [reservations] = await connection.query(
+      "SELECT ride_id, status FROM reservations WHERE id = ? AND passenger_id = ? FOR UPDATE",
+      [reservationId, passengerId]
     );
 
-    if (reservationStatusResults.length === 0) {
+    if (reservations.length === 0) {
+      await connection.rollback();
       return res.status(403).json({
         error: "Патникот нема резервација за ова возење",
       });
     }
 
-    const reservationStatus = reservationStatusResults[0][0].status;
-
-    if (reservationStatus !== "R") {
+    if (reservations[0].status !== "R") {
+      await connection.rollback();
       return res.status(403).json({
         error:
           "Complaints can only be submitted for reservations with status 'R'",
       });
     }
 
-    const rideId = await getRideIdFromReservation(reservationId);
+    const rideId = reservations[0].ride_id;
 
     const hasComplaint = await checkComplaintExistenceForRideByPassenger(
       rideId,
@@ -93,6 +82,7 @@ async function sendComplaint(req, res) {
     );
 
     if (hasComplaint) {
+      await connection.rollback();
       // return res.status(409).json({
       //   error: "You have already written a complaint for this ride",
       // });
@@ -100,8 +90,6 @@ async function sendComplaint(req, res) {
         error: "Веќе имате напишано жалба за ова возење",
       });
     }
-
-    await connection.beginTransaction();
 
     await insertComplaint(connection, passengerId, rideId, text);
 

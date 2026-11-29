@@ -160,7 +160,7 @@ async function requestPasswordReset(userType, req, res) {
 
     res
       .status(200)
-      .json({ message: "Password reset email sent", token: token });
+      .json({ message: "Password reset email sent" });
   } catch (error) {
     console.error("Error sending reset password email:", error);
     res.status(500).json({ error: "Internal Server Error" });
@@ -177,6 +177,11 @@ async function requestDriverPasswordReset(req, res) {
 
 async function resetPassword(userType, req, res) {
   const { resetToken, newPassword } = req.body;
+
+  // mysql2 expands objects into SQL conditions, so only accept plain strings.
+  if (typeof resetToken !== "string" || typeof newPassword !== "string") {
+    return res.status(400).json({ error: "Invalid reset request" });
+  }
 
   try {
     // Verify the reset token

@@ -1,8 +1,9 @@
 const jwt = require("jsonwebtoken");
-const fs = require("fs");
+const crypto = require("crypto");
 const dbCon = require("../db");
 
 const paymentController = require("./paymentController.js");
+const wallet = require("../wallet");
 
 async function startDeposit(req, res) {
   // Set denomination amount here
@@ -19,9 +20,12 @@ async function startDeposit(req, res) {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const amount = req.body.amount;
+    const amount = Number(req.body.amount);
 
-    if (amount != 50 && amount % denomination != 0) {
+    if (
+      amount !== 50 &&
+      !(Number.isInteger(amount) && amount > 0 && amount % denomination === 0)
+    ) {
       // return res.status(403).json({
       //   error: "You can only deposit in denominations of " + denomination,
       // });
@@ -40,11 +44,24 @@ async function startDeposit(req, res) {
         .json({ error: "Само патниците можат да надополнуваат средства" });
     }
 
-    // Append user id to callback url as query
-    req.body.okurl = `${process.env.BACKEND_URL}/wallet/deposit?userId=${passengerId}`;
-    req.body.failUrl = `${process.env.BACKEND_URL}/wallet/payment-failed`;
-    req.body.callbackUrl = "";
-    const response = await paymentController.processPayment(req.body);
+    if (!paymentController.isConfigured()) {
+      return res
+        .status(503)
+        .json({ error: "Card payments are not available at the moment" });
+    }
+
+    // The bank returns only the order reference, which identifies the passenger.
+    const orderId = crypto.randomUUID();
+    await dbCon.query(
+      "INSERT INTO deposits (passenger_id, amount, date_time, order_id, status) VALUES (?, ?, UTC_TIMESTAMP(), ?, 'P')",
+      [passengerId, amount, orderId]
+    );
+    const response = paymentController.processPayment({
+      amount,
+      orderId,
+      okUrl: `${process.env.BACKEND_URL}/wallet/deposit`,
+      failUrl: `${process.env.BACKEND_URL}/wallet/payment-failed`,
+    });
     return res.status(200).json(response);
   } catch (error) {
     if (
@@ -66,101 +83,53 @@ async function startDeposit(req, res) {
 }
 
 async function deposit(req, res) {
-  let connection; // Declare the connection variable
-
-  if (!paymentController.isValidPayment(req.body)) {
-    return res.redirect(
+  const failed = (code) =>
+    res.redirect(
       303,
-      `${process.env.CLIENT_URL}/wallet/deposit-failed?error=401`
+      `${process.env.CLIENT_URL}/wallet/deposit-failed?error=${code}`
     );
-  }
 
-  if (req.body.Response != "Approved") {
-    return res.redirect(
-      303,
-      `${process.env.CLIENT_URL}/wallet/deposit-failed?error=402`
-    );
-  }
   try {
-    const amount = req.body.amount;
-    const passengerId = req.query.userId;
+    const payment = paymentController.readApprovedPayment(req.body);
+    if (!payment) return failed(402);
 
-    // Acquire a connection from the pool
-    connection = await dbCon.getConnection();
+    const credited = await wallet.inTransaction(async (connection) => {
+      const [rows] = await connection.query(
+        "SELECT id, passenger_id, amount, status FROM deposits WHERE order_id = ? FOR UPDATE",
+        [String(payment.orderId)]
+      );
+      const pending = rows[0];
+      if (
+        !pending ||
+        wallet.toCents(pending.amount) !== wallet.toCents(payment.amount)
+      ) {
+        return false;
+      }
+      // The bank may send the same result again.
+      if (pending.status === "C") return true;
 
-    // Start a database transaction
-    await connection.beginTransaction();
+      await wallet.creditPassenger(
+        connection,
+        pending.passenger_id,
+        pending.amount
+      );
+      await connection.query("UPDATE deposits SET status = 'C' WHERE id = ?", [
+        pending.id,
+      ]);
+      return true;
+    });
 
-    const selectBalanceQuery =
-      "SELECT balance FROM passenger_accounts WHERE id = ? FOR UPDATE";
-    const [balanceRows] = await connection.query(selectBalanceQuery, [
-      passengerId,
-    ]);
-
-    if (balanceRows.length === 0) {
-      await connection.rollback();
-      // return res.status(404).json({ error: "User not found" });
-      return res.status(404).json({ error: "Корисникот не постои" });
+    if (!credited) {
+      console.error("Approved payment without a matching deposit:", payment);
+      return failed(404);
     }
-
-    const currentBalance = balanceRows[0].balance;
-    const newBalance = parseInt(currentBalance) + parseInt(amount);
-
-    const updateBalanceQuery =
-      "UPDATE passenger_accounts SET balance = ? WHERE id = ?";
-    await connection.query(updateBalanceQuery, [newBalance, passengerId]);
-
-    const depositDateTime = new Date()
-      .toISOString()
-      .slice(0, 19)
-      .replace("T", " ");
-    const insertDepositQuery =
-      "INSERT INTO deposits (passenger_id, amount, date_time) VALUES (?, ?, ?)";
-    await connection.query(insertDepositQuery, [
-      passengerId,
-      amount,
-      depositDateTime,
-    ]);
-
-    // Commit the transaction
-    await connection.commit();
-
     return res.redirect(
       303,
       `${process.env.CLIENT_URL}/wallet/deposit-success`
     );
   } catch (error) {
-    // Write a log if there is a problem with a deposit
-    const logMessage = `${new Date().toISOString()} - ${error}\n`;
-    fs.appendFile("../deposit_errors_logs.txt", logMessage, (err) => {
-      if (err) {
-        // If the file doesn't exist, create it and write the error
-        if (err.code === "ENOENT") {
-          fs.writeFile("deposit_error_logs", logMessage, (err) => {
-            if (err) {
-              console.error("Error creating error log file:", err);
-            }
-          });
-        } else {
-          console.error("Error writing to error log:", err);
-        }
-      }
-    });
-
-    if (connection) {
-      await connection.rollback();
-    } else {
-      console.error("Error when depositing:", error);
-      return res.redirect(
-        303,
-        `${process.env.CLIENT_URL}/wallet/deposit-failed?error=500`
-      );
-    }
-  } finally {
-    // Release the connection back to the pool
-    if (connection) {
-      connection.release();
-    }
+    console.error("Error when depositing:", error);
+    return failed(500);
   }
 }
 
@@ -188,7 +157,7 @@ async function getDeposits(req, res) {
     }
 
     const query =
-      "SELECT * FROM deposits WHERE passenger_id = ? ORDER BY date_time DESC";
+      "SELECT id, amount, date_time FROM deposits WHERE passenger_id = ? AND status = 'C' ORDER BY date_time DESC";
     const [deposits] = await dbCon.query(query, [userId]);
 
     if (deposits.length === 0) {

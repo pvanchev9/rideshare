@@ -36,6 +36,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-local-development-secret-change-before-deploying}
       CLIENT_URL: http://localhost:3000
       BACKEND_URL: http://localhost:3001
+      PAY_CLIENT_ID: ${PAY_CLIENT_ID:-}
+      PAY_STORE_KEY: ${PAY_STORE_KEY:-}
     ports:
       - "3001:3000"
     depends_on:

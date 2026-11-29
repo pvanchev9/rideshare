@@ -959,7 +959,7 @@ button.reserve-button {
 /* Ride info */
 
 .ride-info {
-  margin-bottom: 113px;
+  margin-bottom: 150px;
 }
 
 .ride-info h4 {
@@ -1065,7 +1065,8 @@ button.reserve-button {
 }
 
 .reserve-bottom-bar {
-  height: 113px;
+  min-height: 113px;
+  padding-bottom: 16px;
   position: fixed;
   bottom: 0;
   left: 0;
@@ -1076,8 +1077,8 @@ button.reserve-button {
   box-shadow: 0px -4px 6px rgba(0, 0, 0, 0.1); /* Shadow effect with negative y-axis offset */
 }
 
-.cash-reservation-online-fee {
-  font-size: 14px;
+.reserve-bottom-bar p {
+  margin-bottom: 2px;
 }
 
 /* Post a ride */
@@ -1350,42 +1351,41 @@ textarea.post-input {
   justify-content: space-between;
 }
 
-.payment-types-container > div {
+.payment-types-container > label {
   max-width: 500px;
   width: 48%;
   border-radius: 0.375rem;
   background-color: #edf0f7;
 }
 
-.payment-types-container > div.selected {
+.payment-types-container > label.selected {
   color: white !important;
   width: 48%;
   border-radius: 0.375rem;
   background-color: #022c66;
 }
 
-.payment-types-container > div.selected h5 {
-  color: white !important;
-}
-
-.payment-types-container > div.selected path {
-  fill: white;
-}
-
-.payment-types-container > div > div {
+.payment-types-container > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 14px 10px;
-  position: relative;
+  cursor: pointer;
 }
 
-.payment-types-container div h5 {
+.payment-types-container > label:has(:focus-visible) {
+  outline: 3px solid #4ac777;
+  outline-offset: 2px;
+}
+
+.payment-type-title {
   font-size: 18px;
+  font-weight: bold;
 }
 
-.cash-payment-notice-icon {
-  position: absolute;
-  right: 10px;
-  bottom: 5px;
-  height: 24px;
+.price-summary > div {
+  display: flex;
+  justify-content: space-between;
 }
 
 .cash-payment-notice-container {

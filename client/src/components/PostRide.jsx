@@ -6,7 +6,6 @@ import {
   Alert,
   Row,
   Col,
-  Collapse,
 } from "react-bootstrap";
 import axios from "axios";
 
@@ -43,24 +42,12 @@ const PostRide = () => {
   const [carColor, setCarColor] = useState("");
 
   const [ridePrice, setRidePrice] = useState(300);
-  const [feeBreakdownOpen, setFeeBreakdownOpen] = useState(false);
-  const [paymentType, setPaymentType] = useState("cash");
-  let taxForState;
-  let transactionFee;
-  let fee;
-  let carrierServiceFee;
-  let totalPrice;
-  if (paymentType == "card") {
-    taxForState = parseInt(ridePrice * 0.1);
-    transactionFee = Math.max(1, Math.ceil(ridePrice * 0.025));
-    fee = parseInt(ridePrice * 0.2);
-    carrierServiceFee = parseInt(fee - taxForState - transactionFee);
-  } else {
-    fee = 40;
-    transactionFee = Math.max(1, Math.ceil(fee * 0.025));
-    carrierServiceFee = parseInt(fee - transactionFee);
-  }
-  totalPrice = parseInt(ridePrice) + fee;
+  const [paymentType, setPaymentType] = useState("card");
+  // Shown to the driver only. The server calculates the stored price.
+  const driverPrice = parseInt(ridePrice, 10) || 0;
+  const fee =
+    paymentType === "card" ? Math.floor(driverPrice * 0.2) : 40;
+  const totalPrice = driverPrice + fee;
   const [cashNoticeOpen, setCashNoticeOpen] = useState(false);
 
   const [rideNotice, setRideNotice] = useState("");
@@ -628,32 +615,89 @@ const PostRide = () => {
                       passenger does not show up
                     </div>
                   </div>
-                  <div className="d-flex payment-types-container justify-content-center">
-                    <div
-                      className={`${paymentType === "cash" ? "selected" : ""}`}
-                      onClick={() => setPaymentType("cash")}
-                    >
-                      <div className="body-s">
-                        <h5 className="text-center">Cash Payment</h5>
-                        The passenger will pay you in the car
-                      </div>
+                  <fieldset>
+                    <legend className="heading-xxs">Payment method</legend>
+                    <div className="d-flex payment-types-container">
+                      <label
+                        className={paymentType === "cash" ? "selected" : ""}
+                      >
+                        <span className="payment-type-title">
+                          <input
+                            type="radio"
+                            name="payment_type"
+                            value="cash"
+                            checked={paymentType === "cash"}
+                            onChange={(e) => setPaymentType(e.target.value)}
+                          />{" "}
+                          Cash payment
+                        </span>
+                        <span className="body-s">
+                          The passenger will pay you in the car
+                        </span>
+                      </label>
+                      <label
+                        className={paymentType === "card" ? "selected" : ""}
+                      >
+                        <span className="payment-type-title">
+                          <input
+                            type="radio"
+                            name="payment_type"
+                            value="card"
+                            checked={paymentType === "card"}
+                            onChange={(e) => setPaymentType(e.target.value)}
+                          />{" "}
+                          Online payment
+                        </span>
+                        <span className="body-s">
+                          Paid to your wallet after the ride
+                        </span>
+                      </label>
                     </div>
-                  </div>
+                  </fieldset>
+                  {paymentType === "cash" && (
+                    <button
+                      type="button"
+                      className="btn btn-link px-0 mb-3"
+                      onClick={() => setCashNoticeOpen(true)}
+                    >
+                      About cash payment
+                    </button>
+                  )}
                   <div className="mb-2">
-                    <h4 className="heading-xxs">Ride compensation amount</h4>
+                    <label className="heading-xxs" htmlFor="ride-price">
+                      Your amount per seat
+                    </label>
                     <div className="input-container2 mb-3">
-                      <div class="left-corner-div heading-xs d-flex justify-content-center align-items-center">
+                      <div className="left-corner-div heading-xs d-flex justify-content-center align-items-center">
                         den
                       </div>
                       <input
+                        id="ride-price"
+                        name="price"
                         className="post-input currency-box"
                         type="number"
+                        min="1"
+                        step="1"
                         required
+                        aria-describedby="price-help"
                         value={ridePrice}
                         onChange={(e) => setRidePrice(e.target.value)}
                       />
                     </div>
+                    <p id="price-help">The amount you receive after the fee</p>
                   </div>
+                  <dl className="price-summary">
+                    <div>
+                      <dt>
+                        Service fee{paymentType === "card" ? " (20%)" : ""}
+                      </dt>
+                      <dd>{fee} den</dd>
+                    </div>
+                    <div>
+                      <dt>Price shown to passengers</dt>
+                      <dd className="green-text">{totalPrice} den</dd>
+                    </div>
+                  </dl>
                 </section>
                 <Button
                   className="col-12 mt-4 dark-button body-bold-medium"

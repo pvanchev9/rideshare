@@ -63,17 +63,17 @@ function App() {
             element={<DriverRoute element={<PostRide />} />}
           />
 
-          {/* <Route path="/wallet" element={<Outlet />}>
+          <Route path="/wallet" element={<Outlet />}>
             <Route index element={<PrivateRoute element={<Wallet />} />} />
             <Route
               path="deposit-success"
               element={
                 <SubmissionSuccess
-                  statusMessage={"Успешно е надополнета вашата сметка"}
+                  statusMessage={"Your wallet has been topped up"}
                   nextStepsMessage={
-                    "*Вашата моментална состојба можете да ја погледнете во делот паричник"
+                    "*You can see your current balance in the wallet"
                   }
-                  buttonText={"Паричник"}
+                  buttonText={"Wallet"}
                   goTo={"/wallet"}
                   hasNavBar={true}
                 />
@@ -84,19 +84,19 @@ function App() {
               element={
                 <SubmissionSuccess
                   statusMessage={
-                    "Дојде до грешка при надополнување на вашата сметка"
+                    "Your wallet could not be topped up"
                   }
                   nextStepsMessage={
-                    "Ве молиме обидете се повторно подоцна и доколку сеуште има проблем контактирајте не"
+                    "Please try again later. If the problem continues, contact us"
                   }
-                  buttonText={"Паричник"}
+                  buttonText={"Wallet"}
                   goTo={"/wallet"}
                   hasNavBar={true}
                   isError={true}
                 />
               }
             />
-          </Route> */}
+          </Route>
           <Route
             path="/my-profile"
             element={<PrivateRoute element={<MyProfile />} />}

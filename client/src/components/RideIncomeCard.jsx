@@ -47,12 +47,11 @@ const RideIncomeCard = ({ data, userType }) => {
   let totalRideIncome = 0;
   if (data && data.transactions && data.transactions.length > 0) {
     data.transactions.forEach((transaction) => {
-      totalRideIncome += transaction.amount;
+      totalRideIncome += Number(transaction.amount);
     });
   }
 
   if (data) {
-    console.log(data);
     return (
       <Card className="income-card mb-4">
         <Card.Body className={userType === "driver" ? "pb-0" : ""}>
@@ -79,15 +78,17 @@ const RideIncomeCard = ({ data, userType }) => {
               <span className="body-bold-s">
                 {userType === "driver"
                   ? `Income${data.cash_payment ? " (Cash)" : ""}`
-                  : `Paid${data.cash_payment ? " (Cash)" : ""}`}
+                  : data.status === "C"
+                  ? `Paid${data.cash_payment ? " (Service fee)" : ""}`
+                  : data.cash_payment
+                  ? "Service fee"
+                  : "Held until completed"}
               </span>
               <span className="green-text btn-text-m">
                 {userType === "driver"
-                  ? totalRideIncome
-                  : data.cash_payment
-                  ? data.amount
-                  : data.price}{" "}
-                currency
+                  ? totalRideIncome.toFixed(2)
+                  : data.amount}{" "}
+                MKD
               </span>
             </div>
 
@@ -96,7 +97,6 @@ const RideIncomeCard = ({ data, userType }) => {
                 data.transactions &&
                 data.transactions.length > 0 &&
                 data.transactions.map((transaction) => {
-                  console.log(transaction);
                   return (
                     <div
                       className="d-flex justify-content-between"
@@ -106,7 +106,7 @@ const RideIncomeCard = ({ data, userType }) => {
                         {transaction.from_passenger_name}
                       </span>
                       <span className="btn-text-m">
-                        {transaction.amount} currency
+                        {transaction.amount} MKD
                       </span>
                     </div>
                   );

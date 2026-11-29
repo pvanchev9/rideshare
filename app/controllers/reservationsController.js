@@ -6,11 +6,12 @@ const dbCon = require("../db");
 const emailTemplates = require("../emailTemplates");
 
 const ridesController = require("./ridesController");
-const transactionsController = require("./transactionsController");
+const wallet = require("../wallet");
 const locationsController = require("./geoLocationController");
 const reviewsController = require("./reviewsController");
 const accountsController = require("./accountsController");
 
+const { inTransaction } = wallet;
 const isDriverAssociatedWithRide = ridesController.isDriverAssociatedWithRide;
 
 const transporter = nodemailer.createTransport({
@@ -38,70 +39,25 @@ async function checkReservationOwnership(
   return result[0].count > 0;
 }
 
-async function getReservationStatus(connection, reservationId) {
-  const getStatusQuery = "SELECT status FROM reservations WHERE id = ?";
-  const [rows] = await connection.query(getStatusQuery, [reservationId]);
-
-  if (rows.length === 0) {
-    throw new Error("Reservation not found");
-  }
-
-  return rows[0].status;
-}
-
 async function updateReservationStatus(connection, reservationId, status) {
   const updateReservationQuery =
     "UPDATE reservations SET status = ? WHERE id = ?";
   await connection.query(updateReservationQuery, [status, reservationId]);
 }
 
-async function closeReservation(
-  connection,
-  reservationId,
-  passengerId,
-  ride,
-  num_seats
-) {
-  try {
-    const status = await getReservationStatus(connection, reservationId);
-    if (status === "C") {
-      return;
-    }
-    await updateReservationStatus(connection, reservationId, "C");
+// Returns false if the reservation is not open, for example after a complaint.
+async function closeReservation(connection, reservationId) {
+  const [rows] = await connection.query(
+    "SELECT * FROM reservations WHERE id = ? AND status = 'R' FOR UPDATE",
+    [reservationId]
+  );
+  if (rows.length === 0) return false;
 
-    const amount = ride.price * num_seats;
-
-    // If it's not a cash payment, pay the driver
-    if (!ride.cash_payment) {
-      await transactionsController.payToDriver(
-        connection,
-        passengerId, // Assuming passengerId is ride.passenger_id
-        ride.driver_id,
-        ride.id,
-        amount,
-        ride.cash_payment
-      );
-    }
-
-    return true;
-  } catch (error) {
-    console.error("Error when closing reservation:", error);
-    throw error; // Propagate the error
-  }
-}
-
-async function getRideAndDriverDetails(connection, reservationId) {
-  const getRideAndDriverQuery = `
-    SELECT r.driver_id, r.id AS ride_id, d.balance AS driver_balance, r.price, rs.num_seats
-    FROM reservations rs
-    INNER JOIN rides r ON rs.ride_id = r.id
-    INNER JOIN driver_accounts d ON r.driver_id = d.id
-    WHERE rs.id = ?
-  `;
-  const [rideAndDriver] = await connection.query(getRideAndDriverQuery, [
-    reservationId,
-  ]);
-  return rideAndDriver.length > 0 ? rideAndDriver[0] : null;
+  const ride = await ridesController.getRide(connection, rows[0].ride_id);
+  if (!ride) throw new Error("Ride not found");
+  await updateReservationStatus(connection, reservationId, "C");
+  await wallet.payDriver(connection, ride, rows[0]);
+  return true;
 }
 
 async function getPassengerBalance(connection, passengerId) {
@@ -113,20 +69,50 @@ async function getPassengerBalance(connection, passengerId) {
   return passengerRows.length > 0 ? passengerRows[0] : null;
 }
 
-async function updateBalance(connection, passengerId, newBalance) {
-  const updateBalanceQuery =
-    "UPDATE passenger_accounts SET balance = ? WHERE id = ?";
-  await connection.query(updateBalanceQuery, [newBalance, passengerId]);
+// Every change to a ride's seats or proposals locks the ride row first, so
+// concurrent requests run one after another. Call before any other query in the
+// transaction, otherwise later reads use a snapshot from before the lock.
+async function lockRide(connection, rideId) {
+  await connection.query("SELECT id FROM rides WHERE id = ? FOR UPDATE", [
+    rideId,
+  ]);
+  return await ridesController.getRide(connection, rideId);
 }
 
-async function addToBalance(connection, passengerId, refundAmount) {
-  const updateBalanceQuery = `
-    UPDATE passenger_accounts
-    SET balance = balance + ?
-    WHERE id = ?
-  `;
+// Emails go out after the commit, so a failed email must not fail the request.
+async function sendEmail(userId, userType, subject, html) {
+  try {
+    const to = await accountsController.getUserEmail(userId, userType);
+    await transporter.sendMail({
+      from: "donotreply@rideshare.mk",
+      to,
+      subject,
+      html,
+    });
+  } catch (error) {
+    console.error("Error when sending email:", error.message);
+  }
+}
 
-  await connection.query(updateBalanceQuery, [refundAmount, passengerId]);
+async function notifyProposalDeclined(proposal, ride) {
+  await sendEmail(
+    proposal.passenger_id,
+    "passenger",
+    "Одбиен предлог за патување",
+    emailTemplates.proposalDeclinedEmail(ride)
+  );
+}
+
+function scheduleClosing(reservationId, ride) {
+  const oneDayLater = new Date(ride.date_time);
+  oneDayLater.setDate(oneDayLater.getDate() + 1);
+  nodeSchedule.scheduleJob(oneDayLater, () =>
+    inTransaction((connection) =>
+      closeReservation(connection, reservationId)
+    ).catch((error) =>
+      console.error("Error when closing reservation:", error.message)
+    )
+  );
 }
 
 async function updateFreeSeats(connection, rideId, newFreeSeats) {
@@ -154,10 +140,11 @@ async function insertReservation(
   dropOffLocationLon,
   status,
   custom_pick_up,
-  custom_drop_off
+  custom_drop_off,
+  chargedAmount
 ) {
   const insertReservationQuery =
-    "INSERT INTO reservations (ride_id, passenger_id, num_seats, status, pick_up_lat, pick_up_lon, drop_off_lat, drop_off_lon, custom_pick_up, custom_drop_off) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    "INSERT INTO reservations (ride_id, passenger_id, num_seats, status, pick_up_lat, pick_up_lon, drop_off_lat, drop_off_lon, custom_pick_up, custom_drop_off, charged_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
   const [result] = await connection.query(insertReservationQuery, [
     rideId,
     passengerId,
@@ -169,6 +156,7 @@ async function insertReservation(
     dropOffLocationLon,
     custom_pick_up,
     custom_drop_off,
+    chargedAmount,
   ]);
 
   return result.insertId;
@@ -256,84 +244,60 @@ function hasMinimumDecimalPlaces(str, minDecimals) {
   return decimalPartLength >= minDecimals;
 }
 
-async function deleteReservationProposal(connection, reservation) {
-  const { id, passenger_id, num_seats, ride_price } = reservation;
-  const ride = await ridesController.getRide(dbCon, reservation.ride_id);
-  let refundAmount;
-  if (ride.cash_payment) {
-    refundAmount = num_seats * 40;
-  } else {
-    refundAmount = num_seats * ride_price;
-  }
-
-  const statusQuery = `
-    SELECT status
-    FROM reservations
-    WHERE id = ?
-  `;
-  const [statusRows] = await connection.query(statusQuery, [id]);
-  if (statusRows.length === 0) {
-    // throw new Error("Reservation not found");
-    throw new Error("Резервацијата не постои");
-  }
-  const { status } = statusRows[0];
-
-  // Check if status is 'P'
-  if (status !== "P") {
-    // throw new Error("The reservation is not a proposal");
-    throw new Error("Резервацијата не е предлог");
-  }
-
-  // Refund to passenger
-  await addToBalance(connection, passenger_id, refundAmount);
-
-  // Delete reservation
-  const deleteQuery = `
-    DELETE FROM reservations
-    WHERE id = ?
-  `;
-  await connection.query(deleteQuery, [id]);
-
-  const passengerEmail = await accountsController.getUserEmail(
-    reservation.passenger_id,
-    "passenger"
+// Refunds exactly what was charged. The caller must hold the ride lock and know
+// that the proposal is still open.
+async function deleteReservationProposal(connection, proposal) {
+  await wallet.creditPassenger(
+    connection,
+    proposal.passenger_id,
+    proposal.charged_amount
   );
+  await connection.query("DELETE FROM reservations WHERE id = ?", [
+    proposal.id,
+  ]);
+}
 
-  const mailOptions = {
-    from: "donotreply@rideshare.mk",
-    to: passengerEmail,
-    subject: "Одбиен предлог за патување",
-    html: emailTemplates.proposalDeclinedEmail(ride),
-  };
+// Deletes the proposals that need more seats than are left and returns them, so
+// that the passengers can be notified after the commit.
+async function removeExcessProposals(connection, ride, freeSeats) {
+  const [proposals] = await connection.query(
+    `SELECT id, passenger_id, num_seats, charged_amount
+     FROM reservations
+     WHERE ride_id = ? AND status = 'P' AND num_seats > ?
+     FOR UPDATE`,
+    [ride.id, freeSeats]
+  );
+  for (const proposal of proposals) {
+    await deleteReservationProposal(connection, proposal);
+  }
+  return proposals;
+}
 
-  await transporter.sendMail(mailOptions, (error, info) => {
-    if (error) {
-      console.log("Error occurred:", error.message);
-    }
+async function lockOpenProposal(connection, proposalId) {
+  const [rows] = await connection.query(
+    "SELECT * FROM reservations WHERE id = ? AND status = 'P' FOR UPDATE",
+    [proposalId]
+  );
+  return rows[0] || null;
+}
+
+// Returns the deleted proposal and its ride, or null if it is no longer open.
+async function removeProposal(rideId, proposalId) {
+  return await inTransaction(async (connection) => {
+    const ride = await lockRide(connection, rideId);
+    const proposal = await lockOpenProposal(connection, proposalId);
+    if (!ride || !proposal) return null;
+    await deleteReservationProposal(connection, proposal);
+    return { proposal, ride };
   });
 }
 
-async function removeExcessReservations(
-  connection,
-  rideId,
-  availableSeats,
-  ridePrice
-) {
-  const excessReservationsQuery = `
-    SELECT id, passenger_id, num_seats, ride_id
-    FROM reservations
-    WHERE ride_id = ? AND num_seats > ?
-  `;
-
-  const [excessReservations] = await connection.query(excessReservationsQuery, [
-    rideId,
-    availableSeats,
-  ]);
-  for (const reservation of excessReservations) {
-    await deleteReservationProposal(connection, {
-      ...reservation,
-      ridePrice: ridePrice,
-    });
+async function expireProposal(rideId, proposalId) {
+  try {
+    const expired = await removeProposal(rideId, proposalId);
+    if (expired) await notifyProposalDeclined(expired.proposal, expired.ride);
+  } catch (error) {
+    console.error("Error when expiring proposal:", error.message);
   }
 }
 
@@ -380,7 +344,7 @@ async function handleReservation(req, res) {
     let customPickUp = req.body.custom_pick_up;
     let customDropOff = req.body.custom_drop_off;
 
-    if (seatsNeeded < 1) {
+    if (!(seatsNeeded >= 1)) {
       // return res
       //   .status(403)
       //   .json({ error: "You can't reserve less than 1 seat" });
@@ -396,7 +360,7 @@ async function handleReservation(req, res) {
     connection = await dbCon.getConnection();
     await connection.beginTransaction();
 
-    const ride = await ridesController.getRide(connection, rideId);
+    const ride = await lockRide(connection, rideId);
 
     if (!ride) {
       await connection.rollback();
@@ -471,6 +435,17 @@ async function handleReservation(req, res) {
       return res.status(404).json({ error: "Passenger not found" });
     }
 
+    const due = wallet.amountDue(ride, seatsNeeded);
+    if (!(await wallet.chargePassenger(connection, passengerId, due))) {
+      await connection.rollback();
+      const missing = wallet.fromCents(
+        wallet.toCents(due) - wallet.toCents(passenger.balance)
+      );
+      return res.status(402).json({
+        error: `Insufficient funds. Add at least ${missing} MKD to your wallet.`,
+      });
+    }
+
     const reservationType = customPickUp || customDropOff ? "P" : "R";
 
     const reservationId = await insertReservation(
@@ -484,49 +459,36 @@ async function handleReservation(req, res) {
       dropOffLocation.location_lon,
       reservationType,
       !!customPickUp,
-      !!customDropOff
+      !!customDropOff,
+      due
     );
 
+    let removedProposals = [];
     if (reservationType === "R") {
-      await updateFreeSeats(connection, rideId, ride.free_seats - seatsNeeded);
-      await removeExcessReservations(
+      const freeSeats = ride.free_seats - seatsNeeded;
+      await updateFreeSeats(connection, ride.id, freeSeats);
+      removedProposals = await removeExcessProposals(
         connection,
-        ride.id,
-        seatsNeeded,
-        ride.price
-      );
-      const rideDateTime = new Date(ride.date_time);
-      const OneDayLater = new Date(rideDateTime);
-      OneDayLater.setDate(rideDateTime.getDate() + 1);
-      nodeSchedule.scheduleJob(OneDayLater, () =>
-        closeReservation(
-          connection,
-          reservationId,
-          passengerId,
-          ride,
-          seatsNeeded
-        )
+        ride,
+        freeSeats
       );
     }
     await connection.commit();
 
-    const driverEmail = await accountsController.getUserEmail(
-      ride.driver_id,
-      "driver"
-    );
-
-    if (reservationType === "P") {
-      const mailOptions = {
-        from: "donotreply@rideshare.mk",
-        to: driverEmail,
-        subject: "Нов предлог за патување",
-        html: emailTemplates.proposalRecievedEmail(ride),
-      };
-
-      await transporter.sendMail(mailOptions);
-
+    if (reservationType === "R") {
+      scheduleClosing(reservationId, ride);
+      for (const proposal of removedProposals) {
+        await notifyProposalDeclined(proposal, ride);
+      }
+    } else {
       nodeSchedule.scheduleJob(new Date(ride.date_time), () =>
-        deleteReservationProposal(dbCon, reservationId)
+        expireProposal(ride.id, reservationId)
+      );
+      await sendEmail(
+        ride.driver_id,
+        "driver",
+        "Нов предлог за патување",
+        emailTemplates.proposalRecievedEmail(ride)
       );
     }
 
@@ -543,6 +505,9 @@ async function handleReservation(req, res) {
 
     if (error.name === "JsonWebTokenError") {
       return res.status(401).json({ error: "Unauthorized: Invalid token" });
+    } else if (error.code === "ER_LOCK_DEADLOCK") {
+      // Nothing was saved, so the passenger can safely retry.
+      return res.status(409).json({ error: "Please try again" });
     } else {
       console.error("Error when reserving ride:", error);
       return res.status(500).json({ error: "Internal Server Error" });
@@ -592,34 +557,18 @@ async function confirmArrival(req, res) {
       });
     }
 
-    const rideAndDriver = await getRideAndDriverDetails(
-      connection,
-      reservationId
-    );
-
-    if (!rideAndDriver) {
+    if (!(await closeReservation(connection, reservationId))) {
       await connection.rollback();
-      return res.status(404).json({ error: "Reservation not found" });
+      return res
+        .status(409)
+        .json({ error: "Only an active reservation can be completed" });
     }
 
-    const { num_seats, ride_id } = rideAndDriver;
-
-    const ride = await ridesController.getRide(connection, ride_id);
-
-    await closeReservation(
-      connection,
-      reservationId,
-      passengerId,
-      ride,
-      num_seats
-    );
-
     await connection.commit();
-    connection.release();
 
     return res
       .status(200)
-      .json({ message: "Arrival confirmed and money sent to driver" });
+      .json({ message: "Arrival confirmed" });
   } catch (error) {
     if (connection) {
       await connection.rollback();
@@ -652,11 +601,13 @@ async function getMyReservations(req, res) {
         .json({ error: "Only passengers can view reservations" });
     }
 
-    let status = req.query.status || "";
+    const status = req.query.status;
+    const queryParams = [passengerId];
     let statusFilter = "";
 
     if (status) {
-      statusFilter = ` AND reservations.status = '${status}'`;
+      statusFilter = " AND reservations.status = ?";
+      queryParams.push(String(status));
     }
 
     const getReservationsQuery = `
@@ -681,9 +632,10 @@ async function getMyReservations(req, res) {
       ORDER BY
        rides.date_time ASC
     `;
-    const [reservations] = await dbCon.query(getReservationsQuery, [
-      passengerId,
-    ]);
+    const [reservations] = await dbCon.query(
+      getReservationsQuery,
+      queryParams
+    );
 
     // Separate reservations, rides, and drivers into individual objects
     const formattedReservations = await Promise.all(
@@ -771,7 +723,11 @@ async function declineReservationProposal(req, res) {
         .json({ error: "You are not authorized to decline this proposal" });
     }
 
-    await deleteReservationProposal(dbCon, proposal);
+    const removed = await removeProposal(proposal.ride_id, proposal.id);
+    if (!removed) {
+      return res.status(409).json({ error: "The proposal is no longer open" });
+    }
+    await notifyProposalDeclined(removed.proposal, removed.ride);
 
     return res
       .status(200)
@@ -818,45 +774,45 @@ async function acceptReservationProposal(req, res) {
         .json({ error: "You are not authorized to accept this proposal" });
     }
 
-    await updateReservationStatus(dbCon, proposalId, "R");
+    const result = await inTransaction(async (connection) => {
+      const ride = await lockRide(connection, proposal.ride_id);
+      const openProposal = await lockOpenProposal(connection, proposal.id);
+      if (!ride || !openProposal) return { closed: true };
 
-    await removeExcessReservations(
-      dbCon,
-      proposal.ride_id,
-      proposal.num_seats,
-      proposal.ride_price
-    );
+      const freeSeats = ride.free_seats - openProposal.num_seats;
+      if (freeSeats < 0) return { noSeats: true };
 
-    const ride = await ridesController.getRide(dbCon, proposal.ride_id);
-
-    await updateFreeSeats(dbCon, ride.id, ride.free_seats - proposal.num_seats);
-
-    const rideDateTime = new Date(ride.date_time);
-    const OneDayLater = new Date(rideDateTime);
-    OneDayLater.setDate(rideDateTime.getDate() + 1);
-    nodeSchedule.scheduleJob(OneDayLater, () =>
-      closeReservation(
-        dbCon,
-        proposalId,
-        proposal.passenger_id,
+      await updateReservationStatus(connection, proposal.id, "R");
+      await updateFreeSeats(connection, ride.id, freeSeats);
+      const removedProposals = await removeExcessProposals(
+        connection,
         ride,
-        proposal.num_seats
-      )
-    );
+        freeSeats
+      );
+      return { ride, removedProposals };
+    });
 
-    const passengerEmail = await accountsController.getUserEmail(
+    if (result.closed) {
+      return res.status(409).json({ error: "The proposal is no longer open" });
+    }
+    if (result.noSeats) {
+      return res
+        .status(409)
+        .json({ error: "There are not enough free seats for this proposal" });
+    }
+
+    const { ride, removedProposals } = result;
+    scheduleClosing(proposal.id, ride);
+    await sendEmail(
       proposal.passenger_id,
-      "passenger"
+      "passenger",
+      "Прифатен предлог за патување",
+      emailTemplates.proposalАcceptedEmail(ride)
     );
+    for (const removed of removedProposals) {
+      await notifyProposalDeclined(removed, ride);
+    }
 
-    const mailOptions = {
-      from: "donotreply@rideshare.mk",
-      to: passengerEmail,
-      subject: "Прифатен предлог за патување",
-      html: emailTemplates.proposalАcceptedEmail(ride),
-    };
-
-    await transporter.sendMail(mailOptions);
     return res
       .status(200)
       .json({ message: "Reservation proposal accepted successfully" });
@@ -993,7 +949,11 @@ async function deleteProposedReservation(req, res) {
 
     const proposal = await getProposal(proposalId);
 
-    await deleteReservationProposal(dbCon, proposal);
+    const removed = await removeProposal(proposal.ride_id, proposal.id);
+    if (!removed) {
+      return res.status(409).json({ error: "The proposal is no longer open" });
+    }
+    await notifyProposalDeclined(removed.proposal, removed.ride);
 
     return res.status(200).json({ message: "Successfuly deleted proposal" });
   } catch (error) {

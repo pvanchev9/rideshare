@@ -65,13 +65,24 @@ async function getPassengerTransactions(req, res) {
     const userId = decoded.userId;
     const userType = decoded.userType;
 
-    let query = `
-    SELECT transactions.*,fromLocation.name AS from_location_name, toLocation.name AS to_location_name,rides.date_time,rides.ride_duration, rides.price, rides.cash_payment
-    FROM transactions
-    INNER JOIN rides ON transactions.ride_id = rides.id
+    // What left the wallet, including amounts still held for open reservations.
+    // The second part keeps payments from before charges were stored.
+    const query = `
+    SELECT payments.*, fromLocation.name AS from_location_name, toLocation.name AS to_location_name,
+      rides.date_time, rides.ride_duration, rides.cash_payment
+    FROM (
+      SELECT CONCAT('r', id) AS id, ride_id, charged_amount AS amount, status
+      FROM reservations
+      WHERE passenger_id = ? AND charged_amount > 0
+      UNION ALL
+      SELECT CONCAT('t', id), ride_id, amount, 'C'
+      FROM transactions
+      WHERE from_passenger_id = ? AND reservation_id IS NULL
+    ) AS payments
+    INNER JOIN rides ON payments.ride_id = rides.id
     INNER JOIN locations AS fromLocation ON rides.from_loc_id = fromLocation.id
     INNER JOIN locations AS toLocation ON rides.to_loc_id = toLocation.id
-    WHERE transactions.from_passenger_id = ?
+    ORDER BY rides.date_time DESC
   `;
     if (userType == "driver") {
       return res.status(403).json({
@@ -79,12 +90,12 @@ async function getPassengerTransactions(req, res) {
       });
     }
 
-    const [transactions] = await dbCon.query(query, [userId]);
-    if (transactions.length === 0) {
+    const [payments] = await dbCon.query(query, [userId, userId]);
+    if (payments.length === 0) {
       return res.status(404).json({ error: "No transactions found" });
     }
 
-    return res.status(200).json(transactions);
+    return res.status(200).json(payments);
   } catch (error) {
     if (
       error.name === "JsonWebTokenError" ||
@@ -100,61 +111,7 @@ async function getPassengerTransactions(req, res) {
   }
 }
 
-async function payToDriver(
-  connection,
-  fromPassenger,
-  toDriver,
-  rideId,
-  amount,
-  cash_payment
-) {
-  const percentWeCharge = 0.2;
-  try {
-    const getDriverBalanceQuery =
-      "SELECT balance FROM driver_accounts WHERE id = ?";
-    const [driver] = await connection.query(getDriverBalanceQuery, [toDriver]);
-
-    if (driver.length === 0) {
-      throw new Error("Driver not found");
-    }
-
-    if (!cash_payment) {
-      amount = amount / (1 + percentWeCharge);
-    } else {
-      amount = amount - 40;
-    }
-    const currentBalance = driver[0].balance;
-    const newBalance = currentBalance + amount;
-
-    if (!cash_payment) {
-      const updateDriverBalanceQuery =
-        "UPDATE driver_accounts SET balance = ? WHERE id = ?";
-      await connection.query(updateDriverBalanceQuery, [newBalance, toDriver]);
-    }
-
-    const currentDateTime = new Date()
-      .toISOString()
-      .slice(0, 19)
-      .replace("T", " ");
-    const insertTransactionQuery =
-      "INSERT INTO transactions (from_passenger_id, to_driver_id, ride_id, amount, date_time, cash_payment) VALUES (?, ?, ?, ?, ?, ?)";
-    await connection.query(insertTransactionQuery, [
-      fromPassenger,
-      toDriver,
-      rideId,
-      amount,
-      currentDateTime,
-      cash_payment,
-    ]);
-  } catch (error) {
-    throw new Error(
-      `Error while processing payment to driver: ${error.message}`
-    );
-  }
-}
-
 module.exports = {
-  payToDriver,
   getTransactionsForRide,
   getPassengerTransactions,
 };

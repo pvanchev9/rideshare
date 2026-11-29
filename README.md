@@ -42,7 +42,7 @@ The platform allows users to:
 - 🔐 Secure JWT-based authentication  
 - 👥 Role-based system for drivers and passengers  
 - 📅 Trip scheduling with date and location filters  
-- 💾 Persistent data storage with Sequelize + PostgreSQL  
+- 💾 Persistent data storage with MySQL (mysql2)  
 - 🧭 Clean and responsive UI built with React  
 - 🔄 RESTful API design for scalability  
 
@@ -85,6 +85,12 @@ docker compose up --build
 ```
 
 The database credentials and JWT secret have local-only defaults in [`docker-compose.yml`](docker-compose.yml). Override them with a root `.env` file before exposing the stack outside your machine.
+
+## Payments and wallet
+
+Online rides are paid from the passenger's wallet with a 20% service fee, and cash rides charge a 40 MKD fee per seat. Wallet top-ups need `PAY_CLIENT_ID` and `PAY_STORE_KEY` from Halkbank; without them, the API answers that card payments are unavailable. Existing databases need [`app/migrations/004-wallet-payments.sql`](app/migrations/004-wallet-payments.sql), run once.
+
+The reservation and payment tests need a disposable MySQL server: `TEST_DB_PORT=<port> TEST_DB_PASSWORD=<password> npm test`.
 
 ## Account migration
 

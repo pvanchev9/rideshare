@@ -1,6 +1,8 @@
 const crypto = require("crypto");
 
-const storekey = process.env.PAY_STORE_KEY;
+// Adapter for the Halkbank hosted payment page.
+const isConfigured = () =>
+  Boolean(process.env.PAY_CLIENT_ID && process.env.PAY_STORE_KEY);
 
 const generateHash = (objData, storeKey) => {
   const expectedParams = Object.keys(objData)
@@ -32,36 +34,47 @@ const generateHash = (objData, storeKey) => {
   return hash;
 };
 
-const processPayment = async (paymentData) => {
-  paymentData.clientid = process.env.PAY_CLIENT_ID;
-  paymentData.currency = 807;
-  paymentData.TranType = "Auth";
-  paymentData.Instalment = "";
-  paymentData.storetype = "3D_PAY_HOSTING";
-  paymentData.lang = "mk";
-  paymentData.hashAlgorithm = "ver3";
-  paymentData.BillToName = "name";
-  paymentData.BillToCompany = "company";
-  paymentData.refreshtime = 5;
-  paymentData.rnd = new Date().toISOString();
-  paymentData.encoding = "UTF-8";
-
-  const hash = generateHash(paymentData, storekey);
-
-  paymentData.hash = hash;
-
+// Only fields chosen here are signed. Never pass client input through, because a
+// signature over client fields could be replayed as an approved bank response.
+const processPayment = ({ amount, orderId, okUrl, failUrl }) => {
+  const paymentData = {
+    amount,
+    oid: orderId,
+    okurl: okUrl,
+    failUrl,
+    callbackUrl: "",
+    clientid: process.env.PAY_CLIENT_ID,
+    currency: 807,
+    TranType: "Auth",
+    Instalment: "",
+    storetype: "3D_PAY_HOSTING",
+    lang: "mk",
+    hashAlgorithm: "ver3",
+    BillToName: "name",
+    BillToCompany: "company",
+    refreshtime: 5,
+    rnd: new Date().toISOString(),
+    encoding: "UTF-8",
+  };
+  paymentData.hash = generateHash(paymentData, process.env.PAY_STORE_KEY);
   return paymentData;
 };
 
-const isValidPayment = (paymentData) => {
-  const expectedHash = paymentData.HASH;
-  const hash = generateHash(paymentData, storekey);
-
-  if (hash == expectedHash) {
-    return true;
-  } else {
-    return false;
+// The order reference and amount of an approved payment, or null.
+const readApprovedPayment = (data) => {
+  if (!isConfigured() || !data || typeof data.HASH !== "string") return null;
+  const expected = Buffer.from(generateHash(data, process.env.PAY_STORE_KEY));
+  const received = Buffer.from(data.HASH);
+  if (
+    expected.length !== received.length ||
+    !crypto.timingSafeEqual(expected, received)
+  ) {
+    return null;
   }
+  if (data.Response !== "Approved" || String(data.currency) !== "807") {
+    return null;
+  }
+  return { orderId: data.oid, amount: data.amount };
 };
 
-module.exports = { processPayment, isValidPayment };
+module.exports = { isConfigured, processPayment, readApprovedPayment };

@@ -21,7 +21,7 @@ const Wallet = () => {
   const [data, setData] = useState(null);
   const [currModal, setCurrModal] = useState(null);
   const [balance, setBalance] = useState(0);
-  const [withdrawAmount, setWithdrawAmount] = useState(null);
+  const [withdrawAmount, setWithdrawAmount] = useState(0);
 
   const [bankAcc, setBankAcc] = useState("");
   const [bankAccConfirm, setBankAccConfirm] = useState("");
@@ -31,7 +31,7 @@ const Wallet = () => {
   const [nextStepsMessage, setNextStepsMessage] = useState("");
   const [error, setError] = useState(null);
 
-  const [depositAmount, setDepositAmount] = useState(50);
+  const [depositAmount, setDepositAmount] = useState(300);
 
   const handleDepositChange = (value) => {
     value = parseInt(value, 10);
@@ -71,7 +71,7 @@ const Wallet = () => {
       try {
         const fetchedWallet = await getWallet();
         setBalance(fetchedWallet.balance);
-        setBankAcc(fetchedWallet.bank_acc_num);
+        setBankAcc(fetchedWallet.bank_acc_num || "");
       } catch (error) {
         console.error("Error fetching balance:", error);
       }
@@ -223,10 +223,11 @@ const Wallet = () => {
           },
         }
       );
-      setSuccessMessage("Your money has been successfully transferred");
+      setSuccessMessage("Your transfer request has been received");
       setNextStepsMessage(
-        "*Your funds will be available the next day after transfer"
+        "*The amount will be sent to your bank account"
       );
+      setCurrModal(null);
       setShowSuccess(true);
     } catch (error) {
       if (error.response && error.response.status === 401) {
@@ -288,7 +289,7 @@ const Wallet = () => {
     inputValue = inputValue.replace(/^0+/, "");
     const newWithdrawAmount = parseInt(inputValue);
     if (!isNaN(newWithdrawAmount)) {
-      if (newWithdrawAmount <= balance) {
+      if (newWithdrawAmount <= Number(balance)) {
         setWithdrawAmount(newWithdrawAmount);
       }
     } else {
@@ -346,7 +347,7 @@ const Wallet = () => {
       >
         <Container>
           <h2 className="heading-xs mt-5 text-center mb-5">
-            <img src="images/bank-icon.svg" /> Transfer to Bank
+            <img src="/images/bank-icon.svg" /> Transfer to Bank
           </h2>
           <div className="bottom-border-gray">
             <h4 className=" heading-xxs">Bank Account</h4>
@@ -391,7 +392,7 @@ const Wallet = () => {
       >
         <Container>
           <h2 className="heading-xs mt-5 text-center mb-5">
-            <img src="images/card-icon.svg" className="me-1" />
+            <img src="/images/card-icon.svg" className="me-1" />
             Bank Account
           </h2>
           <div className="bank-acc-input-container">
@@ -450,7 +451,7 @@ const Wallet = () => {
       >
         <Container>
           <h2 className="heading-xs mt-5 text-center mb-5">
-            <img src="images/plus-icon.svg" /> Add Funds
+            <img src="/images/plus-icon.svg" /> Add Funds
           </h2>
           <div className="amount-container">
             <h4 className="heading-xxs">Amount to Add</h4>
@@ -497,8 +498,8 @@ const Wallet = () => {
               </Button>
             </Col>
             <div className="text-center card-payment-info mt-2">
-              <img src="images/visa-secure-icon.png" className="me-2" />
-              <img src="images/mastercard-secure-icon.png" className="ms-2" />
+              <img src="/images/visa-secure-icon.png" className="me-2" />
+              <img src="/images/mastercard-secure-icon.png" className="ms-2" />
               <p className="text-center body-xs blue-text">
                 All your transactions are secure, including the data entered
                 during booking.
@@ -530,13 +531,13 @@ const Wallet = () => {
                 onClick={() => setCurrModal("withdraw")}
               >
                 <div>
-                  <img src="images/bank-icon.svg" />
+                  <img src="/images/bank-icon.svg" />
                 </div>
                 Transfer to Bank
               </Col>
               <Col xs={6} onClick={() => setCurrModal("bank")}>
                 <div>
-                  <img src="images/card-icon.svg" />
+                  <img src="/images/card-icon.svg" />
                 </div>
                 Bank Account
               </Col>
@@ -547,7 +548,7 @@ const Wallet = () => {
               xs={12}
               onClick={() => setCurrModal("deposit")}
             >
-              <img src="images/plus-icon.svg" /> Add Funds
+              <img src="/images/plus-icon.svg" /> Add Funds
             </Col>
           )}
         </Row>

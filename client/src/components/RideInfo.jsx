@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Row, Button, Container, Col } from "react-bootstrap";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, Link } from "react-router-dom";
 import { Swiper, SwiperSlide } from "swiper/react";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -57,8 +57,8 @@ const RideInfo = () => {
     };
 
     fetchRide();
-    getWallet();
-  }, [location.search]);
+    if (token && userType === "passenger") getWallet();
+  }, [location.search, token, userType]);
 
   const getWallet = async () => {
     try {
@@ -157,6 +157,10 @@ const RideInfo = () => {
       .toString()
       .padStart(2, "0")}:${rideDurationMinutes.toString().padStart(2, "0")}`;
   }
+
+  const amountDue =
+    Number(ride.cash_payment ? ride.service_fee : ride.price) * seats;
+  const hasEnoughFunds = Number(balance) >= amountDue;
 
   const handleReserve = async () => {
     if (isLoggedIn && userType == "passenger") {
@@ -422,6 +426,21 @@ const RideInfo = () => {
                     {ride.price * seats}mkd
                   </strong>
                   <p className="body-xs">Total for {seats} seats</p>
+                  <p className="body-xs">
+                    {ride.cash_payment
+                      ? `${amountDue} mkd service fee online, the rest in cash`
+                      : "Paid online from your wallet"}
+                  </p>
+                  {userType === "passenger" && (
+                    <p
+                      className={`body-bold-xs ${
+                        hasEnoughFunds ? "" : "red-text"
+                      }`}
+                    >
+                      Balance: {balance} mkd{" "}
+                      {!hasEnoughFunds && <Link to="/wallet">Add funds</Link>}
+                    </p>
+                  )}
                 </Col>
                 <Col>
                   <button

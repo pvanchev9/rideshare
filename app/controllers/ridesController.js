@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 
 const dbCon = require("../db");
+const wallet = require("../wallet");
 
 const locationsController = require("./geoLocationController");
 const reviewsController = require("./reviewsController");
@@ -88,6 +89,13 @@ async function postRide(req, res) {
       });
     }
 
+    const driverPrice = Number(req.body.price);
+    if (!Number.isInteger(driverPrice) || driverPrice < 1) {
+      return res.status(400).json({ error: "Enter a price in whole denars" });
+    }
+    const cashPayment = [true, 1, "1", "true"].includes(req.body.cash_payment);
+    const { price, serviceFee } = wallet.priceWithFee(driverPrice, cashPayment);
+
     let flexibleDeparture = req.body.flexible_departure;
     if (flexibleDeparture === undefined) {
       flexibleDeparture = false;
@@ -103,8 +111,8 @@ async function postRide(req, res) {
     }
 
     // Your SQL query to insert into rides table
-    const sql = `INSERT INTO rides (driver_id, from_loc_id, to_loc_id, date_time,ride_duration, type,flexible_departure, flexible_arrival, total_seats, free_seats, price, additional_info, car_model, car_color, cash_payment)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const sql = `INSERT INTO rides (driver_id, from_loc_id, to_loc_id, date_time,ride_duration, type,flexible_departure, flexible_arrival, total_seats, free_seats, price, additional_info, car_model, car_color, cash_payment, service_fee)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     // Execute the SQL query
     await dbCon.query(sql, [
       driverId,
@@ -117,11 +125,12 @@ async function postRide(req, res) {
       flexibleArrival,
       req.body.total_seats,
       req.body.total_seats,
-      req.body.price,
+      price,
       req.body.additional_info,
       req.body.car_model,
       req.body.car_color,
-      req.body.cash_payment,
+      cashPayment,
+      serviceFee,
     ]);
 
     return res.status(201).json({ message: "Ride posted successfully" });
@@ -219,24 +228,40 @@ async function deleteRide(req, res) {
 
     const rideId = req.params.rideId; // Assuming the ride ID is passed in the URL params
 
-    // Check if the ride belongs to the driver
-    const [ride] = await dbCon.query(
-      "SELECT total_seats,free_seats FROM rides WHERE id = ? AND driver_id = ?",
-      [rideId, userId]
-    );
+    const error = await wallet.inTransaction(async (connection) => {
+      // Check if the ride belongs to the driver
+      const [ride] = await connection.query(
+        "SELECT total_seats,free_seats FROM rides WHERE id = ? AND driver_id = ? FOR UPDATE",
+        [rideId, userId]
+      );
 
-    if (ride.length === 0) {
-      return res
-        .status(404)
-        .json({ error: "Ride not found or does not belong to the driver" });
-    } else if (ride.total_seats != ride.free_seats) {
-      return res
-        .status(403)
-        .json({ error: "There are already reservations for this ride" });
-    }
+      if (ride.length === 0) {
+        return [404, "Ride not found or does not belong to the driver"];
+      } else if (ride[0].total_seats != ride[0].free_seats) {
+        return [403, "There are already reservations for this ride"];
+      }
 
-    // Delete the ride from the database
-    await dbCon.query("DELETE FROM rides WHERE id = ?", [rideId]);
+      // Open proposals are already charged, so refund them with the ride.
+      const [proposals] = await connection.query(
+        "SELECT id, passenger_id, charged_amount FROM reservations WHERE ride_id = ? AND status = 'P' FOR UPDATE",
+        [rideId]
+      );
+      for (const proposal of proposals) {
+        await wallet.creditPassenger(
+          connection,
+          proposal.passenger_id,
+          proposal.charged_amount
+        );
+        await connection.query("DELETE FROM reservations WHERE id = ?", [
+          proposal.id,
+        ]);
+      }
+
+      await connection.query("DELETE FROM rides WHERE id = ?", [rideId]);
+      return null;
+    });
+
+    if (error) return res.status(error[0]).json({ error: error[1] });
 
     return res.status(200).json({ message: "Ride deleted successfully" });
   } catch (error) {
@@ -299,6 +324,7 @@ async function searchForRides(req, res) {
         r.total_seats, 
         r.free_seats, 
         r.price, 
+        r.service_fee,
         r.car_model, 
         r.car_color,
         r.flexible_arrival,
@@ -371,6 +397,7 @@ async function getRideInfo(req, res) {
         r.total_seats, 
         r.free_seats, 
         r.price, 
+        r.service_fee,
         r.car_model, 
         r.car_color,
         r.additional_info,
@@ -430,6 +457,7 @@ async function getRideInfo(req, res) {
       total_seats: ride[0].total_seats,
       free_seats: ride[0].free_seats,
       price: ride[0].price,
+      service_fee: ride[0].service_fee,
       car_model: ride[0].car_model,
       car_color: ride[0].car_color,
       additional_info: ride[0].additional_info,
