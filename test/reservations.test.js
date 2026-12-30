@@ -403,3 +403,19 @@ test("ride price must be a positive whole number", options, async () => {
   for (const price of [0, -10, 10.5, "abc", undefined])
     assert.equal((await call(rides.postRide, { headers: auth(9, "driver"), body: { date_time: "2099-01-01 10:00", price } })).code, 400);
 });
+
+test("saved times are read back as the current time", options, async () => {
+  const recent = (value) => assert.ok(Math.abs(new Date(value) - Date.now()) < 60000, String(value));
+  await fund(1, 1000);
+  const ride = await postRide(100, false);
+  assert.equal(new Date((await query("SELECT date_time FROM rides WHERE id = ?", [ride]))[0].date_time).getHours(), 10);
+  await reserve(1, ride, 1);
+  await depart(ride);
+  assert.equal((await confirm(1, (await list(ride))[0].id)).code, 200);
+  await startDeposit(1, 300);
+  await query("UPDATE driver_accounts SET balance = 1000, bank_acc_num = '1' WHERE id = 9");
+  const withdrawal = await call(withdrawals.requestWithdraw, { headers: auth(9, "driver"), body: { amount: 100 } });
+  assert.equal(withdrawal.code, 201, JSON.stringify(withdrawal.body));
+  for (const table of ["transactions", "deposits", "withdrawals"])
+    recent((await query(`SELECT date_time FROM ${table} ORDER BY id DESC LIMIT 1`))[0].date_time);
+});

@@ -86,10 +86,7 @@ async function requestWithdraw(req, res) {
       "UPDATE driver_accounts SET balance = ? WHERE id = ?";
     await connection.query(updateBalanceQuery, [newBalance, driverId]);
 
-    const withdrawalDateTime = new Date()
-      .toISOString()
-      .slice(0, 19)
-      .replace("T", " ");
+    const withdrawalDateTime = new Date();
     const insertWithdrawalQuery =
       "INSERT INTO withdrawals (driver_id, amount, date_time) VALUES (?, ?, ?)";
     await connection.query(insertWithdrawalQuery, [

@@ -53,7 +53,7 @@ async function startDeposit(req, res) {
     // The bank returns only the order reference, which identifies the passenger.
     const orderId = crypto.randomUUID();
     await dbCon.query(
-      "INSERT INTO deposits (passenger_id, amount, date_time, order_id, status) VALUES (?, ?, UTC_TIMESTAMP(), ?, 'P')",
+      "INSERT INTO deposits (passenger_id, amount, date_time, order_id, status) VALUES (?, ?, NOW(), ?, 'P')",
       [passengerId, amount, orderId]
     );
     const response = paymentController.processPayment({

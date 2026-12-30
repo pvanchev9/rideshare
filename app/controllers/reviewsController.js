@@ -95,10 +95,7 @@ async function postReview(req, res) {
     }
 
     // Post the review
-    const currentDateTime = new Date()
-      .toISOString()
-      .slice(0, 19)
-      .replace("T", " ");
+    const currentDateTime = new Date();
     await insertReview(
       userId,
       rideId,

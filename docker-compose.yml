@@ -5,6 +5,8 @@ services:
     image: mysql:8.4
     restart: unless-stopped
     environment:
+      # Ride times are local times, so MySQL and the API must use the same zone.
+      TZ: Europe/Skopje
       MYSQL_DATABASE: ${MYSQL_DATABASE:-rideshare}
       MYSQL_USER: ${MYSQL_USER:-rideshare}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-rideshare_local_password}
@@ -27,6 +29,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
+      TZ: Europe/Skopje
       PORT: 3000
       DB_HOST: db
       DB_PORT: 3306

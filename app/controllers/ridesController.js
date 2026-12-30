@@ -177,7 +177,7 @@ async function getMyRides(req, res) {
 
     // Check if query parameter is set to 'C', and if so, filter rides after current date time
     const status = req.query.status;
-    const currentTime = new Date().toISOString();
+    const currentTime = new Date();
     if (status && status === "C") {
       sql += ` AND date_time < ? ORDER BY date_time DESC`;
     } else {

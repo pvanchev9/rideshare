@@ -50,7 +50,7 @@ async function payDriver(connection, ride, reservation) {
   const amount = fromCents(incomeCents);
   await connection.query(
     `INSERT INTO transactions (from_passenger_id, to_driver_id, ride_id, reservation_id, amount, date_time, cash_payment)
-     VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(), ?)`,
+     VALUES (?, ?, ?, ?, ?, NOW(), ?)`,
     [
       reservation.passenger_id,
       ride.driver_id,
