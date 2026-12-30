@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 const dbCon = require("../db");
+const ridesController = require("./ridesController");
 
 async function insertComplaint(connection, passengerId, rideId, text) {
   const insertComplaintQuery =
@@ -75,6 +76,14 @@ async function sendComplaint(req, res) {
     }
 
     const rideId = reservations[0].ride_id;
+
+    const ride = await ridesController.getRide(connection, rideId);
+    if (!ridesController.hasDeparted(ride)) {
+      await connection.rollback();
+      return res.status(409).json({
+        error: "Жалба може да се поднесе само по времето на тргање",
+      });
+    }
 
     const hasComplaint = await checkComplaintExistenceForRideByPassenger(
       rideId,

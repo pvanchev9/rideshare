@@ -58,6 +58,7 @@ const withdraw = (passenger, id) => call(reservations.deleteProposedReservation,
 const newRide = async (seats) => (await query(
   `INSERT INTO rides (driver_id, from_loc_id, to_loc_id, date_time, ride_duration, type, flexible_departure, total_seats, free_seats, price, cash_payment)
    VALUES (9, 1, 2, '2099-01-01 10:00', '01:00:00', 'C', 1, ?, ?, 300, 1)`, [seats, seats])).insertId;
+const depart = (ride) => query("UPDATE rides SET date_time = NOW() - INTERVAL 1 DAY WHERE id = ?", [ride]);
 const list = (ride) => query("SELECT id, status, num_seats FROM reservations WHERE ride_id = ? ORDER BY id", [ride]);
 const freeSeats = async (ride) => (await query("SELECT free_seats FROM rides WHERE id = ?", [ride]))[0].free_seats;
 
@@ -184,6 +185,7 @@ test("confirming arrival and the closing job complete a reservation", options, a
   await reserve(1, ride, 1);
   await reserve(2, ride, 1);
   const [first] = await list(ride);
+  await depart(ride);
   const res = await call(reservations.confirmArrival, { headers: { authorization: token(1, "passenger") }, query: { reservationId: first.id } });
   assert.equal(res.code, 200);
   await jobs[1]();
@@ -243,6 +245,7 @@ test("online ride: charged with the fee, held, then paid to the driver once", op
   assert.ok(held.body.some((p) => p.ride_id === ride && p.amount === "612.00" && p.status === "R"));
 
   const [{ id }] = await list(ride);
+  await depart(ride);
   const codes = (await Promise.all([confirm(1, id), confirm(1, id)])).map((r) => r.code).sort();
   assert.deepEqual(codes, [200, 409]);
   assert.equal(Number(await balance(9, "driver")), driver + 510);
@@ -257,6 +260,7 @@ test("cash ride: only the fee is charged and the driver's balance is unchanged",
   assert.equal((await reserve(1, ride, 2)).code, 201);
   assert.equal(await balance(1), "20.00");
   const [{ id }] = await list(ride);
+  await depart(ride);
   assert.equal((await confirm(1, id)).code, 200);
   assert.equal(await balance(9, "driver"), driver);
   assert.equal((await query("SELECT amount FROM transactions WHERE reservation_id = ?", [id]))[0].amount, "600.00");
@@ -314,6 +318,7 @@ test("reservations from before the wallet refund and pay out nothing", options, 
   const [proposal, reservation] = await list(ride);
   const before = [await balance(1), await balance(9, "driver")];
   assert.equal((await asDriver(reservations.declineReservationProposal, proposal.id)).code, 200);
+  await depart(ride);
   assert.equal((await confirm(2, reservation.id)).code, 200);
   assert.deepEqual([await balance(1), await balance(9, "driver")], before);
 });
@@ -326,12 +331,29 @@ test("a complaint keeps the payment held and proposals cannot be confirmed", opt
   await reserve(1, ride, 1);
   await reserve(1, ride, 1, true);
   const [booked, proposal] = await list(ride);
+  await depart(ride);
   assert.equal((await confirm(1, proposal.id)).code, 409);
   assert.equal((await complain(2, booked.id)).code, 403);
   assert.equal((await complain(1, booked.id)).code, 200);
   await jobs[0]();
   assert.equal((await confirm(1, booked.id)).code, 409);
   assert.equal(await balance(9, "driver"), driver);
+});
+
+test("arrival and complaints are refused before the departure time", options, async () => {
+  await fund(1, 1000);
+  const ride = await postRide(100, false);
+  const driver = await balance(9, "driver");
+  await reserve(1, ride, 1);
+  const [{ id }] = await list(ride);
+  assert.equal((await confirm(1, id)).code, 409);
+  assert.equal((await complain(1, id)).code, 409);
+  assert.equal((await list(ride))[0].status, "R");
+  assert.deepEqual(await query("SELECT id FROM complaints WHERE ride_id = ?", [ride]), []);
+  assert.equal(await balance(9, "driver"), driver);
+  await depart(ride);
+  assert.equal((await complain(1, id)).code, 200);
+  assert.equal((await list(ride))[0].status, "I");
 });
 
 test("deposit is credited once, to the passenger who started it", options, async () => {

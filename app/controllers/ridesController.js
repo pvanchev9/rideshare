@@ -41,6 +41,11 @@ async function getRide(connection, rideId) {
   }
 }
 
+// The same comparison as in the web client.
+function hasDeparted(ride) {
+  return !!ride && new Date(ride.date_time) < new Date();
+}
+
 async function getReservationsForRide(rideId) {
   const sql = `
       SELECT r.*, p.name, p.phone_num
@@ -493,5 +498,6 @@ module.exports = {
   searchForRides,
   getRideInfo,
   getRide,
+  hasDeparted,
   isDriverAssociatedWithRide,
 };

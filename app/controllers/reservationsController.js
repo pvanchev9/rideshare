@@ -39,6 +39,14 @@ async function checkReservationOwnership(
   return result[0].count > 0;
 }
 
+async function hasReservationDeparted(connection, reservationId) {
+  const [rows] = await connection.query(
+    "SELECT rides.date_time FROM reservations JOIN rides ON rides.id = reservations.ride_id WHERE reservations.id = ?",
+    [reservationId]
+  );
+  return rows.length > 0 && ridesController.hasDeparted(rows[0]);
+}
+
 async function updateReservationStatus(connection, reservationId, status) {
   const updateReservationQuery =
     "UPDATE reservations SET status = ? WHERE id = ?";
@@ -555,6 +563,14 @@ async function confirmArrival(req, res) {
       return res.status(403).json({
         error: "This reservation does not belong to the current passenger",
       });
+    }
+
+    // Only here: the scheduled job runs a day after departure anyway.
+    if (!(await hasReservationDeparted(connection, reservationId))) {
+      await connection.rollback();
+      return res
+        .status(409)
+        .json({ error: "Arrival can only be confirmed after the departure time" });
     }
 
     if (!(await closeReservation(connection, reservationId))) {
